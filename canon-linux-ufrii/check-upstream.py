@@ -45,7 +45,7 @@ class Downloads(HTMLParser):
 def discover_url():
     if os.geteuid() == 0:
         raise ValueError("Run the upstream check as an ordinary user.")
-    chrome = shutil.which("chromium") or shutil.which("google-chrome-stable") or shutil.which("google-chrome")
+    chrome = shutil.which("google-chrome-stable") or shutil.which("google-chrome") or shutil.which("chromium")
     if not chrome:
         raise ValueError("The maintainer check uses Chromium or Google Chrome to read Canon's listing.")
     parser = Downloads()
@@ -53,7 +53,10 @@ def discover_url():
         page = subprocess.run([chrome, "--headless", "--disable-gpu", "--disable-dev-shm-usage",
                                "--no-first-run", "--user-data-dir=" + profile,
                                "--virtual-time-budget=25000", "--dump-dom", LISTING],
-                              capture_output=True, timeout=90, check=True)
+                              capture_output=True, timeout=90)
+        if page.returncode:
+            diagnostic = page.stderr.decode("utf-8", errors="replace").splitlines()
+            raise ValueError("Browser failed to load Canon's listing: " + " ".join(diagnostic[-3:]))
         parser.feed(page.stdout.decode("utf-8", errors="replace"))
     if len(parser.links) != 1:
         raise ValueError("Expected one official Canon download link. Check the listing manually.")
