@@ -23,7 +23,7 @@ jobs:
     outputs:
       patch: ${{ steps.bundle.outputs.patch }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install RPM inspection tools
@@ -60,33 +60,58 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Commit tested release metadata
-        if: needs.check.outputs.patch != ''
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Commit tested release metadata and the monthly verification record
         env:
           CANDIDATE: ${{ needs.check.outputs.patch }}
         run: |
-          printf '%s' "$CANDIDATE" | base64 -d > "$RUNNER_TEMP/candidate.patch"
-          git apply --index "$RUNNER_TEMP/candidate.patch"
+          if test -n "$CANDIDATE"; then
+            printf '%s' "$CANDIDATE" | base64 -d > "$RUNNER_TEMP/candidate.patch"
+            git apply --index "$RUNNER_TEMP/candidate.patch"
+          fi
           python3 - <<'PY'
-          import subprocess
+          from datetime import datetime, timezone
+          import json, os, subprocess
+          from pathlib import Path
           allowed = {"release.json", "README.md", "MODELS.md", "canon-linux-ufrii.changes", "canon-linux-ufrii.spec"}
           allowed = {"canon-linux-ufrii/" + f for f in allowed}
           paths = set(subprocess.check_output(["git", "diff", "--cached", "--name-only"], text=True).splitlines())
-          assert "canon-linux-ufrii/release.json" in paths and paths <= allowed
+          if os.environ["CANDIDATE"]:
+              assert "canon-linux-ufrii/release.json" in paths and paths <= allowed
+          record = Path("automation/last-verified.json")
+          prior = json.loads(record.read_text()) if record.exists() else {}
+          release = json.loads(Path("canon-linux-ufrii/release.json").read_text())
+          today = datetime.now(timezone.utc).date().isoformat()
+          if prior.get("date", "")[:7] != today[:7] or prior.get("archive_sha256") != release["archive_sha256"]:
+              record.write_text(json.dumps({"date": today, "version_release": release["version_release"],
+                                            "url": release["url"], "archive_sha256": release["archive_sha256"]}, indent=2) + "\n")
           PY
+          git add automation/last-verified.json
+          if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "Update reviewed Canon US driver metadata"
+          if test -n "$CANDIDATE"; then message="Update tested Canon US driver metadata"; else message="Record monthly verification of the Canon US archive"; fi
+          git commit -m "$message"
           git push origin HEAD:main
       - name: Ask OBS to sync the tested packaging sources
         env:
           OBS_SERVICE_TOKEN: ${{ secrets.OBS_SERVICE_TOKEN }}
+          EVENT: ${{ github.event_name }}
         run: |
           git fetch --quiet origin main
           test "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)"
           python3 - <<'PY'
-          import os, urllib.request
+          import hashlib, os, urllib.request, xml.etree.ElementTree as ET
+          from pathlib import Path
+          public = "https://api.opensuse.org/public/source/home:JBinFla:canon-linux-ufrii/canon-linux-ufrii"
+          with urllib.request.urlopen(public, timeout=30) as response:
+              actual = {e.get("name"): e.get("md5") for e in ET.parse(response).findall("entry")
+                        if e.get("name") != "_scmsync.obsinfo"}
+          wanted = {p.name: hashlib.md5(p.read_bytes(), usedforsecurity=False).hexdigest()
+                    for p in Path("canon-linux-ufrii").iterdir() if p.is_file()}
+          if actual == wanted and os.environ["EVENT"] == "schedule":
+              print("OBS already has the verified package sources.")
+              raise SystemExit(0)
           token = os.environ["OBS_SERVICE_TOKEN"]
           if not token:
               raise SystemExit("Set the package-scoped OBS_SERVICE_TOKEN Actions secret.")
