@@ -1,0 +1,14 @@
+-------------------------------------------------------------------
+Fri Dec 11 02:52:00 UTC 2026 - JBinFla <home:JBinFla@build.opensuse.org>
+
+- Follow helper RPM upgrades after Zypper releases the transaction
+  lock. Start updates from the package transaction and retire the
+  periodic client timer. Allow manual-only installations.
+- Check the US release listing from the weekly GitHub workflow.
+
+-------------------------------------------------------------------
+Fri Dec 11 02:35:00 UTC 2026 - JBinFla <home:JBinFla@build.opensuse.org>
+
+- Package the US 6.40-1.01 installer and reviewed release manifest.
+- Provide the Tumbleweed libraries required by Canon's x86_64 driver.
+- Support interactive setup and optional scheduled updates.

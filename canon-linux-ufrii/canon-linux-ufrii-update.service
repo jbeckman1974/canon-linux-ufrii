@@ -1,0 +1,14 @@
+[Unit]
+Description=Install the reviewed Canon UFR II US driver update
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/canon-linux-ufrii/accepted
+ConditionPathExists=/var/lib/canon-linux-ufrii/auto-enabled
+
+[Service]
+Type=oneshot
+Environment=ZYPP_LOCK_TIMEOUT=1200
+RestartForceExitStatus=75
+RestartSec=15min
+ExecStart=/usr/bin/canon-linux-ufrii update
+TimeoutStartSec=30min

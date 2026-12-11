@@ -1,0 +1,10 @@
+{
+  "name": "cnrdrvcups-ufr2-us",
+  "version_release": "6.40-1.01",
+  "url": "https://gdlp01.c-wss.com/gds/7/0100009237/25/linux-UFRII-drv-v640-us-01.tar.gz",
+  "archive_sha256": "f6ea14a0f5a494b8ee371e036fcb274faa05f71deea5fe95111d32171550c9fc",
+  "rpm_member": "linux-UFRII-drv-v640-us/x64/RPM/cnrdrvcups-ufr2-us-6.40-1.01.x86_64.rpm",
+  "rpm_sha256": "f3eb64614b4432899dc8de39061a9245e4b28783d2e7b4368a67be4588a8105b",
+  "terms_member": "linux-UFRII-drv-v640-us/Documents/us_eng/LICENSE-EN.txt",
+  "terms_sha256": "9ecc34ca865dd3b05bcbfdabbd79ac4506aedb91ca75bbc821b95cba894f1812"
+}

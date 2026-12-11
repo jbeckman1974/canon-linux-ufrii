@@ -1,0 +1,201 @@
+#!/usr/bin/python3
+"""Install a reviewed Canon US driver from its original distribution archive."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+MANIFEST = Path("/usr/share/canon-linux-ufrii/release.json")
+STATE = Path("/var/lib/canon-linux-ufrii")
+ACCEPTED = STATE / "accepted"
+NAME = "cnrdrvcups-ufr2-us"
+FORMAT = "%{NAME} %{EPOCHNUM} %{VERSION}-%{RELEASE} %{ARCH}\\n"
+
+
+class RetryLater(Exception):
+    """A release selected by Zypper can be retried without user input."""
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def query(name):
+    result = subprocess.run(["rpm", "-q", "--qf", FORMAT, name],
+                            capture_output=True, text=True)
+    if result.returncode == 1 and result.stdout.strip() == f"package {name} is not installed":
+        return None
+    if result.returncode:
+        raise ValueError(f"Cannot query RPM database for {name}: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def verify(path, digest):
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise ValueError(f"SHA-256 verification failed for {path.name}")
+
+
+def get_payload(release, work):
+    archive = work / "canon.tar.gz"
+    print(f"Downloading {release['url']}", flush=True)
+    run("curl", "--disable", "--fail", "--show-error", "--silent", "--proto", "=https",
+        "--retry", "2", "--max-time", "300", "--output", archive, release["url"])
+    verify(archive, release["archive_sha256"])
+    rpm = work / Path(release["rpm_member"]).name
+    terms = work / "LICENSE-EN.txt"
+    with tarfile.open(archive, "r:gz") as bundle:
+        for dest, key in ((rpm, "rpm"), (terms, "terms")):
+            member = bundle.getmember(release[key + "_member"])
+            if not member.isfile():
+                raise ValueError(f"Expected a regular file for {dest.name}")
+            with bundle.extractfile(member) as source, dest.open("xb") as output:
+                shutil.copyfileobj(source, output)
+            verify(dest, release[key + "_sha256"])
+    actual = run("rpm", "-qp", "--qf", FORMAT, rpm, capture_output=True, text=True)
+    if actual.stdout.strip() != f"{NAME} 0 {release['version_release']} x86_64":
+        raise ValueError("The verified RPM identity does not match the release manifest")
+    return rpm, terms
+
+
+def check_queues():
+    status = subprocess.run(["lpstat", "-h", "localhost", "-W", "not-completed", "-o"],
+                            capture_output=True, text=True)
+    if status.returncode:
+        # A new CUPS installation can have no queues and an inactive scheduler.
+        config = Path("/etc/cups/printers.conf")
+        if (config.exists() and re.search(rb"(?m)^<(?:Default)?Printer ", config.read_bytes())
+                or any(Path("/var/spool/cups").glob("c[0-9]*"))):
+            raise RetryLater("Cannot check pending local print jobs. Start CUPS and retry.")
+    elif status.stdout.strip():
+        raise RetryLater("There are pending local print jobs. Retry after they finish.")
+
+
+def backup_cups():
+    cups = Path("/etc/cups")
+    if cups.is_dir():
+        with tempfile.NamedTemporaryFile(prefix="cups-before-", suffix=".tar.gz",
+                                         dir=STATE, delete=False) as backup:
+            run("tar", "--acls", "--xattrs", "--numeric-owner", "-czf", "-", "-C", "/etc",
+                "cups", stdout=backup)
+        print(f"Saved the pre-install CUPS configuration to {backup.name}", flush=True)
+
+
+def record_acceptance(value):
+    with tempfile.NamedTemporaryFile(mode="w", dir=STATE, delete=False) as out:
+        out.write(value + "\n")
+    os.replace(out.name, ACCEPTED)
+
+
+def check_upgrade(current, target):
+    if current is None:
+        return
+    parts = current.split()
+    if len(parts) != 4 or parts[:2] != [NAME, "0"] or parts[3] != "x86_64":
+        raise ValueError(f"Unsupported installed RPM identity: {current}")
+    for version in (parts[2], target):
+        if not re.fullmatch(r"[A-Za-z0-9._+~^-]+", version):
+            raise ValueError(f"Unexpected RPM version: {version}")
+    comparison = run("rpm", "--eval", f'%{{lua:print(rpm.vercmp("{parts[2]}","{target}"))}}',
+                     capture_output=True, text=True).stdout.strip()
+    if comparison not in ("-1", "0"):
+        raise ValueError(f"Preserving installed version {parts[2]}; manifest offers {target}")
+
+
+def install(args, release):
+    current = query(NAME)
+    auto = args.action == "update"
+    consent = NAME + " " + release["terms_sha256"]
+    prior_consent = ACCEPTED.read_text().strip() if ACCEPTED.exists() else ""
+    if auto and current is None:
+        print("No US driver installed. Automatic update skipped.")
+        return
+    if query("cnrdrvcups-ufr2-uk"):
+        raise ValueError("UK driver detected. This package preserves the existing edition.")
+    check_upgrade(current, release["version_release"])
+    if auto and consent != prior_consent:
+        raise ValueError("Run sudo canon-linux-ufrii setup to review the current Canon terms.")
+    expected = f"{NAME} 0 {release['version_release']} x86_64"
+    if current != expected or consent != prior_consent:
+        with tempfile.TemporaryDirectory(prefix="install-", dir=STATE) as temp:
+            rpm, terms = get_payload(release, Path(temp))
+            if consent != prior_consent:
+                print(terms.read_text(encoding="utf-8-sig", errors="replace"), flush=True)
+                if input("Accept these Canon terms and proceed? Type 'yes': ").strip() != "yes":
+                    raise ValueError("Installation cancelled.")
+            if current != expected:
+                check_queues()
+                backup_cups()
+                # Only the verified, explicit local RPM gets the unsigned-package exception.
+                run("zypper", "--non-interactive", "install", "--allow-unsigned-rpm", str(rpm))
+                if query(NAME) != expected:
+                    raise ValueError("Zypper completed without installing the reviewed driver")
+            if consent != prior_consent:
+                record_acceptance(consent)
+    print(f"Installed {NAME} {release['version_release']}.")
+    if args.no_auto_updates:
+        (STATE / "auto-enabled").unlink(missing_ok=True)
+        (STATE / "updates-disabled").touch(mode=0o600)
+    elif args.action == "setup" and (args.enable_updates or
+            not (STATE / "updates-disabled").exists() and not (STATE / "auto-enabled").exists()):
+        (STATE / "auto-enabled").touch(mode=0o600)
+        (STATE / "updates-disabled").unlink(missing_ok=True)
+        print("Future helper RPM upgrades will queue the corresponding Canon driver update.")
+    if not auto:
+        print("Check existing queues with lpstat -p. For a new printer run sudo cnsetuputil2.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("status", "setup", "update"))
+    updates = parser.add_mutually_exclusive_group()
+    updates.add_argument("--enable-updates", action="store_true",
+                         help="re-enable automatic driver updates")
+    updates.add_argument("--no-auto-updates", action="store_true",
+                         help="leave driver updates under manual control")
+    args = parser.parse_args()
+    if (args.enable_updates or args.no_auto_updates) and args.action != "setup":
+        parser.error("update preferences are available with setup")
+    os.environ["LC_ALL"] = "C"
+    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+    release = json.loads(MANIFEST.read_text())
+    if release["name"] != NAME or platform.machine() != "x86_64":
+        raise ValueError("This installer supports the US edition on x86_64 Tumbleweed")
+    if args.action == "status":
+        print("Installed:", query(NAME) or "none")
+        print("UK edition:", query("cnrdrvcups-ufr2-uk") or "none")
+        print("Reviewed US release:", release["version_release"])
+        print("Source:", release["url"])
+        return
+    if os.geteuid() != 0:
+        parser.error("setup and update require root")
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    with (STATE / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        install(args, release)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except RetryLater as error:
+        print(f"canon-linux-ufrii: {error}", file=sys.stderr)
+        sys.exit(75)
+    except subprocess.CalledProcessError as error:
+        print(f"canon-linux-ufrii: {error}", file=sys.stderr)
+        transient = (error.cmd[0] == "zypper" and error.returncode == 7 or
+                     error.cmd[0] == "curl" and error.returncode in (6, 7, 18, 28, 52, 56))
+        sys.exit(75 if transient else 1)
+    except (OSError, ValueError, EOFError, KeyError, tarfile.TarError) as error:
+        sys.exit(f"canon-linux-ufrii: {error}")
