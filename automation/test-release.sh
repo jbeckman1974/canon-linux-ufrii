@@ -12,11 +12,20 @@ cleanup() {
 trap cleanup EXIT
 cd "$work"
 image=openSUSE-Tumbleweed-Minimal-VM.x86_64-Cloud.qcow2
-base=https://download.opensuse.org/tumbleweed/appliances
+download_opensuse() {
+    local path=$1 output=$2 base
+    for base in https://download.opensuse.org https://downloadcontent.opensuse.org; do
+        if curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 10 --max-time 300 --output "$output" "$base/$path"; then
+            return 0
+        fi
+    done
+    return 1
+}
 for file in "$image" "$image.sha256" "$image.sha256.asc"; do
-    curl --fail --silent --show-error --location --retry 3 "$base/$file" -o "$file"
+    download_opensuse "tumbleweed/appliances/$file" "$file"
 done
-curl -fsSL https://download.opensuse.org/tumbleweed/repo/oss/repodata/repomd.xml.key -o distribution.key
+download_opensuse tumbleweed/repo/oss/repodata/repomd.xml.key distribution.key
 mkdir -m 700 gpg
 gpg --homedir gpg --batch --import distribution.key
 gpg --homedir gpg --batch --status-fd 1 --verify "$image.sha256.asc" "$image.sha256" > signature
