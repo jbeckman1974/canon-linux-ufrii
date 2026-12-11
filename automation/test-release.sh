@@ -43,7 +43,7 @@ for ((i=0; i<100; i++)); do
     sleep 3
 done
 "${guest[@]}" 'test "$(hostname)" = canon-ci && ! rpm -q cnrdrvcups-ufr2-us'
-scp "${options[@]}" -P "$port" -r "$root/canon-linux-ufrii" "$root/automation/virtual-print.py" root@127.0.0.1:/tmp/
+scp "${options[@]}" -P "$port" -r "$root/canon-linux-ufrii" "$root/automation/virtual-print.py" "$root/automation/test-first-setup.py" root@127.0.0.1:/tmp/
 scp "${options[@]}" -P "$port" "$previous" root@127.0.0.1:/tmp/prior.json
 "${guest[@]}" 'bash -se' <<'GUEST'
 set -euo pipefail
@@ -54,7 +54,7 @@ helper=(/tmp/build/RPMS/noarch/*.rpm)
 zypper -n in --no-recommends --allow-unsigned-rpm "${helper[0]}"
 # Exercise the previous approved driver first, then deliver the candidate manifest via RPM.
 cp /tmp/prior.json /usr/share/canon-linux-ufrii/release.json
-printf 'yes\n' | canon-linux-ufrii setup >/tmp/setup.log 2>&1 || { tail -8 /tmp/setup.log; exit 1; }
+printf 'yes\n' | python3 /tmp/test-first-setup.py >/tmp/setup.log 2>&1 || { tail -8 /tmp/setup.log; exit 1; }
 systemctl start cups
 lpadmin -p CanonVM -E -v socket://127.0.0.1:19100 -P /usr/share/cups/model/CNRCUPSMF642CZS.ppd \
     -o PageSize=Letter -o Duplex=DuplexNoTumble -o CNColorMode=mono

@@ -128,7 +128,8 @@ def install(args, release):
         raise ValueError("Run sudo canon-linux-ufrii setup to review the current Canon terms.")
     expected = f"{NAME} 0 {release['version_release']} x86_64"
     if current != expected or consent != prior_consent:
-        with tempfile.TemporaryDirectory(prefix="install-", dir=STATE) as temp:
+        # The openSUSE curl AppArmor profile permits downloads in /tmp.
+        with tempfile.TemporaryDirectory(prefix="canon-linux-ufrii-", dir="/tmp") as temp:
             rpm, terms = get_payload(release, Path(temp))
             if consent != prior_consent:
                 print(terms.read_text(encoding="utf-8-sig", errors="replace"), flush=True)
