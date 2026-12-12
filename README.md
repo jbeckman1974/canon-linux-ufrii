@@ -16,7 +16,7 @@ OBS builds and signs the helper from the GitHub packaging sources. Keep its repo
 
 ## Project links
 
-* [JBinFla’s OBS home](https://build.opensuse.org/project/show/home:JBinFla)
+* [My OBS home](https://build.opensuse.org/project/show/home:JBinFla)
 * [Canon installer OBS project](https://build.opensuse.org/project/show/home:JBinFla:canon-linux-ufrii)
 * [OBS package, sources and build results](https://build.opensuse.org/package/show/home:JBinFla:canon-linux-ufrii/canon-linux-ufrii)
 
